@@ -21,6 +21,7 @@ ARGS=( "$@" )
 ### Переменные для NetworkManager Command Line Interface (nmcli):
 #################################################################
 NM_IF="${1:-awg-tun0}"
+NM_ZONE="awg-trusted"
 
 NMCONF="${VPN_CONFIGS:-/etc/VPN/configs}/nmcli"
 NMIMPORT="${NMCONF}/import/${NM_IF}.conf"
@@ -50,44 +51,50 @@ run_cmd()     { [ "$dbg" -eq 1 ] && cmd "$@"; "$@"; }
 confirm() { local a; [ "${AUTO_MODE:-0}" = "1" ] && { log "Автоподтверждение: -y"; return 0; }; [ -t 0 ] || [ -t 1 ] || die "Нет интерактивного терминала — используйте -y"; read -r -p "$(prompt_yn "${1:-Уверены?}" "${2:-n}")" a < /dev/tty || die "Поток ввода закрыт — используйте -y"; a="${a:-${2:-n}}"; case "${a,,}" in y|yes) return 0;; *) warn "Отменено пользователем"; exit 0;; esac; }
 
 #
-source "${SELF_DIR}/.menu-env"
+source "${SELF_DIR}/bash-menu.env"
 
 ### Функции подменю "NetworkManager"
 ####################################
-#nmcli_show_conn() {
+nmcli_show_conn() {
+nmls
+return 1
 #nm_show_conn=$(nmcli -c yes con show | awk '{print "    " $0}')
 #printf "\n    List connections:${nc}\n%s${nc}\n" "${nm_show_conn}";
-#}
+}
 
 nmcli_show_devices() {
 nm_show_dev=$(nmcli d show | awk '{print "    " $0}')
 printf "${bnc}\n    List connections:\n%s${nc}\n" "${nm_show_dev}";
+return 1
 }
 
 nmcli_import_con() {
-ask "Импортировать конфиг из файла:[${nc}${NMCLI_DEF_CONF}${bnc}]?" "" iconf;
-[[ -z "$iconf" ]] && iconf="$NMCLI_DEF_CONF"
-_imp=$(nmcli c import type amneziawg file ${iconf} | awk '{print "    " $0}')
-printf "\n    Импорт конфига $iconf:${byel}\n%s\n${nc}" "${_imp}";
-_conName=$(nmcli -c yes con modify ${NMCLI_DEF_IFACE} connection.interface-name ${NMCLI_DEF_IFACE} | awk '{print "    " $0}')
-printf "\n    Применяю имя соединения ${NMCLI_DEF_IFACE}:${bgrn} %s\n${nc}" "${_conName}";
+ask "Импортировать конфиг из файла:[${nc}${NMIMPORT}${bnc}]?" "" iconf;
+[[ -z "$iconf" ]] && iconf="$NMIMPORT"
+_imp=$(nmimport amneziawg ${iconf} | awk '{print "    " $0}')
+printf "\n    Импорт конфига $iconf:\n%s\n" "${_imp}";
+_conName=$(nmmod ${NM_IF} +connection.interface-name ${NM_IF} | awk '{print "    " $0}')
+printf "\n    Применяю имя соединения ${NM_IF}: %s\n" "${_conName}";
 nmcli_add2zone
-nmcli_up
+nmup "$NM_IF"
+return 1
 }
 
 nmcli_create_con() {
-nmcli_show_conn
-ask "Создать соединение:[${nc}${NMCLI_DEF_IFACE}${bnc}]?" "" cname;
-[[ -z "$cname" ]] && cname="$NMCLI_DEF_IFACE"
+nmls
+ask "Создать соединение:[${nc}${NM_IF}${bnc}]?" "" cname;
+[[ -z "$cname" ]] && cname="$NM_IF"
 _add=$(nmcli c add type vpn ifname '*' vpn-type amneziawg con-name ${cname} | awk '{print "    " $0}')
 printf "\n    Создание соединения $cname:${bgrn}\n%s\n${nc}" "${_add}";
+return 1
 }
 
 nmcli_remove_con() {
-ask "Удалить соединение:[${nc}${NMCLI_DEF_IFACE}${bnc}]?" "" rmname;
-[[ -z "$rmname" ]] && rmname="$NMCLI_DEF_IFACE"
-_del=$(nmcli c del ${rmname} | awk '{print "    " $0}')
+ask "Удалить соединение:[${nc}${NM_IF}${bnc}]?" "" rmname;
+[[ -z "$rmname" ]] && rmname="$NM_IF"
+_del=$(nmdel ${rmname} | awk '{print "    " $0}')
 printf "\n    Удаление соединения $rmname:${bred}\n%s\n${nc}" "${_del}";
+return 1
 }
 
 # Set interface private key
@@ -104,15 +111,15 @@ printf "\n    Удаление соединения $rmname:${bred}\n%s\n${nc}" 
 
 # Activate the connection
 nmcli_up() {
-nmcli_show_conn
-ask "  Поднять соединение:[${nc}${NMCLI_DEF_IFACE}|n${bnc}]?" "" upname;
+nmls
+ask "  Поднять соединение:[${nc}${NM_IF}|n${bnc}]?" "" upname;
 [[ "$upname" == "n" ]] && return 0;
-[[ -z "$upname" ]] && upname="$NMCLI_DEF_IFACE"
-_up=$(nmcli -c yes con up ${upname} | awk '{print "    " $0}')
+[[ -z "$upname" ]] && upname="$NM_IF"
+_up=$(nmup ${upname} | awk '{print "    " $0}')
 printf "\n    Поднимаю соединение $upname:${bgrn}\n%s\n${nc}" "${_up}";
 local auto=""
 
-ask_yn "  Добавить соединение ${byel}${upname}${bnc} в автозагрузку?" "y" auto
+prompt_yn "  Добавить соединение ${byel}${upname}${bnc} в автозагрузку?" "y" auto
 if [[ "$auto" != "yes" ]]; then
     return 0
 else
@@ -125,50 +132,55 @@ else
     printf "\n    Для соединения $upname, выставлен приоритет:${bgrn}%d %s\n${nc}" ${priority} "$priority_auto";
     printf "\n    Для соединения $upname, установлено ${bgrn}%d неудачных попыток подключения %s\n${nc}" ${retries} "$retries_auto";
 fi
+return 1
 }
 
 # Deactivate the connection
 nmcli_down() {
 nmcli_show_conn
-ask "  Погасить соединение: [${nc}${NMCLI_DEF_IFACE}|n${bnc}]?" "" downname;
+ask "  Погасить соединение: [${nc}${NM_IF}|n${bnc}]?" "" downname;
 [[ "$downname" == "n" ]] && return 0;
-[[ -z "$downname" ]] && downname="$NMCLI_DEF_IFACE"
-_down=$(nmcli -c yes con down ${downname} | awk '{print "    " $0}')
+[[ -z "$downname" ]] && downname="$NM_IF"
+_down=$(nmdown ${downname} | awk '{print "    " $0}')
 printf "\n    Гашу соединение $downname:${bred}\n%s\n${nc}" "${_down}";
 off_auto=$(nmcli connection modify ${downname} connection.autoconnect no | awk '{print "    " $0}')
 printf "\n    Соединение $downname:${bred} %s\n${nc}" "удалено из автозагрузки $off_auto";
+return 1
 }
 
 nm_restart() {
-_nm_restart="$(systemctl restart NetworkManager.service | awk '{print "    " $0}')"
+_nm_restart="$(nmctl -r | awk '{print "    " $0}')"
 printf "\n    Перезапуск NetworkManager:${bgrn} %s\n${nc}" ${_nm_restart};
+return 1
 }
 
 # add connection to zone
 nmcli_add2zone() {
-ask "    Добавить соединение ${NMCLI_DEF_IFACE} в зону: [${nc}${NMCLI_DEF_ZONE}|n${bnc}]?" "${NMCLI_DEF_ZONE}" add2zone;
+ask "    Добавить соединение ${NM_IF} в зону: [${nc}${NM_ZONE}|n${bnc}]?" "${NM_ZONE}" add2zone;
 [[ "$add2zone" == "n" ]] && return 0;
-[[ -z "$zonename" ]] && add2zone=${NMCLI_DEF_ZONE}
-_add2zone=$(nmcli -c yes con modify ${NMCLI_DEF_IFACE} connection.zone ${add2zone} | awk '{print "    " $0}')
-printf "\n    Добавляю соединение ${NMCLI_DEF_IFACE}:${bgrn} %s\n${nc}" "${_add2zone}";
+[[ -z "$zonename" ]] && add2zone=${NM_ZONE}
+_add2zone=$(nmcli -c yes con modify ${NM_IF} connection.zone ${add2zone} | awk '{print "    " $0}')
+printf "\n    Добавляю соединение ${NM_IF}:${bgrn} %s\n${nc}" "${_add2zone}";
 nm_restart
 fwreload
-nmcli_up
+nmup
 }
 
 # remove connection from zone
 nmcli_delFromZone() {
-ask_yn "  Удалить соединение ${byel}${NMCLI_DEF_IFACE}${bnc} из зоны: [${nc}${NMCLI_DEF_ZONE}?" "y" delzone
+prompt_yn "  Удалить соединение ${byel}${NM_IF}${bnc} из зоны: [${nc}${NM_ZONE}?" "y" delzone
 if [[ "$delzone" != "yes" ]]; then
     return 0
 else
-_delzone=$(nmcli -c yes con modify ${NMCLI_DEF_IFACE} connection.zone "" | awk '{print "    " $0}')
-printf "\n    Удаляю соединение ${NMCLI_DEF_IFACE} из зоны ${bred} %s\n${nc}" "${_delzone}";
+_delzone=$(nmmod ${NM_IF} connection.zone "" | awk '{print "    " $0}')
+printf "\n    Удаляю соединение ${NM_IF} из зоны ${bred} %s\n${nc}" "${_delzone}";
 nm_restart
 fwreload
-nmcli_up
+nmup "$NM_IF"
+return 1
 fi
 }
+ExitX() { return 0; }
 
 declare menuItems=(
     "1. Просмотр соединений"
@@ -182,6 +194,7 @@ declare menuItems=(
     "9. Добавить соединение в зону"
     "10. Удалить соединение из зоны"
     "11. Просмотр Окружения"
+    "Q.  Выход"
 )
 declare menuActions=(
     nmls
@@ -195,6 +208,7 @@ declare menuActions=(
     nmcli_add2zone
     nmcli_delFromZone
     nmcli_show_env
+    ExitX
 )
 declare menuTitle=" Меню NetworkManager"
 declare menuFooter=" Enter=Выбор, навигация Up/Down/First number/letter"
@@ -202,6 +216,8 @@ declare menuWidth=79
 declare menuLeft=25
 declare menuHighlight="$(_c Ys)"
 
-menu_show
+menuInit
+menuLoop
 
 exit 0
+

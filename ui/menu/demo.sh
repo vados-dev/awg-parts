@@ -1,7 +1,6 @@
 #!/bin/bash
 
-. /root/.bash_func
-. /root/.bash-menu_yellow
+. bash-menu.env
 
 ## Example Menu Actions
 ## They should return 1 to indicate that the menu
