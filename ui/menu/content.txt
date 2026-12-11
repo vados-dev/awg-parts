@@ -1,0 +1,72 @@
+## Example Menu Actions
+## They should return 1 to indicate that the menu should continue,
+## or return 0 to signify the menu should exit.
+#actionA() {
+#    echo "Action A"
+#    docker run helloworld
+#    echo -n "Press enter to continue ... "
+#    read response
+#    return 1
+#}
+#actionB() {
+#    echo "Action B"
+#    echo -n "Press enter to continue ... "
+#    read response
+#    return 1
+#}
+#actionC() {
+#    echo "Action C"
+#    echo -n "Press enter to continue ... "
+#    read response
+#    return 1
+#}
+#actionX() { return 0; }
+
+################################
+## Setup Example Menu
+################################
+## Menu Item Text
+## It makes sense to have "Exit" as the last item, as pressing Esc will jump to last item
+## (and pressing Esc while on last item will perform the associated action).
+## NOTE: If these are not all the same width the menu highlight will look wonky
+
+menuItems=(
+    "1. Просмотр соединений"
+    "2. Просмотр девайсов"
+    "3. NetworkManager User Interface"
+    "4. Импорт соединения"
+    "5. Создать соединение"
+    "6. Удалить соединение"
+    "7. Поднять соединение"
+    "8. Погасить соединение"
+    "9. Добавить соединение в зону"
+    "10. Удалить соединение из зоны"
+    "11. Просмотр Окружения"
+)
+menuActions=(
+    nmcli_show_conn
+    nmcli_show_devices
+    nmtui
+    nmcli_import_con
+    nmcli_create_con
+    nmcli_remove_con
+    nmcli_up
+    nmcli_down
+    nmcli_add2zone
+    nmcli_delFromZone
+    nmcli_show_env
+)
+
+## Override some menu defaults
+menuTitle=" Меню NetworkManager"
+menuFooter=" Enter=Выбор, навигация Up/Down/First number/letter"
+menuWidth=60
+menuLeft=25
+menuHighlight=$DRAW_COL_YELLOW
+________________________________
+## Run Menu
+################################
+menuInit
+menuLoop
+exit 0
+

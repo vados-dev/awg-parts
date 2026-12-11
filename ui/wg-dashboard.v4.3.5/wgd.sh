@@ -1,15 +1,28 @@
-#!/bin/bash
+#!/usr/bin/env bash
+
+
 
 # wgd.sh - Copyright(C) 2024 Donald Zou [https://github.com/donaldzou]
 # Under Apache-2.0 License
 #trap "kill $TOP_PID"
 export TOP_PID=$$
 
-#------------------------------------------------------------------------------
-# Configuration
-#------------------------------------------------------------------------------
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+#export PATH="${SELF%/*}:$PATH"
+cur_dir=${SELF%/*}
+dir_name=${env_dir##*/.}
+me_ext=$(basename "$0")
+me="${me_ext%.*}"
+
+#. ${cur_dir}/.env
+
+#TZ=Europe/Amsterdam
+
+#CONFIGURATION_PATH=${cur_dir}/configs
+#WGDASH=/etc/wg-dashboard/configs/db
+
 app_name="dashboard.py"
-app_official_name="WGDashboard"
+app_official_name="wg-dashboard"
 venv_python="./venv/bin/python3"
 venv_gunicorn="./venv/bin/gunicorn"
 pythonExecutable="python3"
@@ -296,7 +309,7 @@ _determinePypiMirror(){
 # WireGuard
 #------------------------------------------------------------------------------
 _checkWireguard(){
-    if ! command -v wg > /dev/null 2>&1 || ! command -v wg-quick > /dev/null 2>&1
+    if ! command -v awg > /dev/null 2>&1 || ! command -v awg-quick > /dev/null 2>&1
     then
         printf "[WGDashboard] %s Installing WireGuard\n" "$install"
         case "$OS" in
@@ -386,9 +399,8 @@ _isNodeVersionSupported(){
 _checkNode(){
     if ! command -v node > /dev/null 2>&1 || ! command -v npm > /dev/null 2>&1
     then
-        _installNode
+        if ! command -v nvm use 20 > /dev/null 2>&1; then _installNode; fi
     fi
-
     if ! command -v node > /dev/null 2>&1 || ! command -v npm > /dev/null 2>&1
     then
         printf "[WGDashboard] %s Node.js and npm are still not installed, halting script now.\n" "$heavy_crossmark"
@@ -658,3 +670,4 @@ else
     fi
 fi
 printf "%s\n" "$dashes"
+

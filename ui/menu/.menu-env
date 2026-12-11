@@ -1,0 +1,167 @@
+
+
+if [ "$BASH_SOURCE" = "" ]; then echo "ERROR: bash-menu requires to be running under bash"; exit 1; fi
+menu_pause() { echo ""; read response "$(cecho sW '    Нажмите Enter для возврата в меню...')" _; }
+press_continue() { echo ""; _read_line "$(cecho sW '    Нажмите Enter для продолжения...')" _; }
+bash_menu_pause() {
+    echo "";
+    echo -n "Press enter to continue ... "
+    read response
+     _read_line "  ${bnc}Нажми Enter для возврата в меню...${nc}" _
+}
+drawClear() { $ESC_WRITE "\033c"; }
+DRAW_COL_DEF=39; DRAW_COL_BLACK=30; DRAW_COL_WHITE=97; DRAW_COL_RED=31; DRAW_COL_GREEN=32; DRAW_COL_YELLOW=33; DRAW_COL_BLUE=34; DRAW_COL_GRAY=37;
+# drawColour(colour = DRAW_COL_DEF, bgColour = DRAW_COL_DEF)
+drawColour() {
+    local colour=$DRAW_COL_DEF; local bgColour=$((DRAW_COL_DEF+10));
+    if [[ ! -z "$1" && "$1" != "" ]]; then colour="$1"; fi
+    if [[ ! -z "$2" && "$2" != "" ]]; then  bgColour="$2"; fi
+    $ESC_ECHO "\033c\033[H\033[J\033[${colour};${bgColour}m\033[J";
+}
+drawPlain() { if [[ -z "$2" || "$2" -eq 0 ]]; then $ESC_WRITE "$1"; else $ESC_ECHO "$1"; fi; }
+drawSpecial() { [[ -z "$2" ]] && newLine=0 || newLine="$2"; draw_SetDrawMode; drawPlain "$1" "$newLine"; draw_SetWriteMode; }
+drawHighlight() { [[ -z "$2" ]] && newLine=0 || newLine="$2"; draw_StartHighlight; drawPlain "$1" "$newLine"; draw_EndHighlight; }
+drawPlainAt() { [[ -z "$4" ]] && newLine=0 || newLine="$4"; draw_MoveTo $1 $2; drawPlain "$3" "$newLine"; }
+drawHighlightAt() { [[ -z "$4" ]] && newLine=0 || newLine="$4"; draw_StartHighlight; drawPlainAt "$1" "$2" "$3" "$newLine"; draw_EndHighlight; }
+ESC_WRITE='echo -en'; ESC_ECHO='echo -e';
+draw_MoveTo() { $ESC_WRITE "\033[${1};${2}H"; }
+draw_StartHighlight() { $ESC_WRITE "\033[7m"; }
+draw_EndHighlight() { $ESC_WRITE "\033[27m"; }
+draw_SetDrawMode() { $ESC_WRITE "\033%@\033(0"; }
+draw_SetWriteMode() { $ESC_WRITE "\033(B"; }
+#
+declare -a menuItems
+declare -a menuActions
+menuHeaderText=""
+menuFooterText=""
+menuBorderText=""
+menuTop=2
+menuLeft=15
+menuWidth=42
+menuMargin=4
+#menuItems[0]="Exit"
+#menuActions[0]="return 1"
+menuItemCount=1
+menuLastItem=0
+menuColour=$DRAW_COL_WHITE
+menuHighlight=$DRAW_COL_GREEN
+menuTitle=" Super Bash Menu System"
+menuFooter=" Enter=Select, Up/Down=Prev/Next Option"
+menuInit() {
+    menuItemCount=${#menuItems[@]}
+    menuLastItem=$((menuItemCount-1))
+    menuHeaderText=`printf "%-${menuWidth}s" "$menuTitle"`
+    menuFooterText=`printf "%-${menuWidth}s" "$menuFooter"`
+    local marginSpaces=$((menuMargin-1))
+    local menuSpaces=$((menuWidth-2))
+    local leftGap=`printf "%${marginSpaces}s" ""`
+    local midGap=`printf "%${menuSpaces}s" ""`
+    menuBorderText="${leftGap}x${midGap}x"
+}
+menu_Display() {
+    local menuSize=$((menuItemCount+2))
+    local menuEnd=$((menuSize+menuTop+1))
+    drawClear
+    drawColour $menuColour $menuHighlight
+    drawHighlightAt $menuTop $menuMargin "$menuHeaderText" 1
+    for row in $(seq 1 $menuSize); do
+        drawSpecial "$menuBorderText" 1
+    done
+    drawHighlightAt $menuEnd $menuMargin "$menuFooterText" 1
+    for item in $(seq 0 $menuLastItem); do
+        menu_ClearItem $item
+    done
+}
+# Mark Menu Items
+menu_ClearItem() {
+    local item=$1
+    local top=$((menuTop+item+2))
+    local menuText=${menuItems[$item]}
+    drawPlainAt $top $menuLeft "$menuText"
+}
+# Highlight menu item
+menu_HighlightItem() {
+    local item=$1
+    local top=$((menuTop+item+2))
+    local menuText=${menuItems[$item]}
+    drawHighlightAt $top $menuLeft "$menuText"
+}
+# Wait for and process user input
+menu_HandleInput() {
+    local choice=$1
+    local after=$((choice+1))
+    [[ $after -gt $menuLastItem ]] && after=0
+    local before=$((choice-1))
+    [[ $before -lt 0 ]] && before=$menuLastItem
+    menu_ClearItem $before
+    menu_ClearItem $after
+    menu_HighlightItem $choice
+    local key=""
+    local extra=""
+    read -s -n1 key 2> /dev/null >&2
+    while read -s -n1 -t .05 extra 2> /dev/null >&2 ; do
+        key="$key$extra"
+    done
+    local escKey=`echo -en "\033"`
+    local upKey=`echo -en "\033[A"`
+    local downKey=`echo -en "\033[B"`
+    if [[ $key = $upKey ]]; then
+        return $before
+    elif [[ $key = $downKey ]]; then
+        return $after
+    elif [[ $key = $escKey ]]; then
+        if [[ $choice -eq $menuLastItem ]]; then
+            # Pressing Esc while on last menu item will trigger action
+            # This is a helper as we assume the last menu option is exit
+            key=""
+        else
+            # Jumping possibly more than 1 (next/prev) item
+            menu_ClearItem $choice
+            return $menuLastItem
+        fi
+    elif [[ ${#key} -eq 1 ]]; then
+        # See if we want to jump to a menu item
+        # by entering the first character
+        for index in $(seq 0 $menuLastItem) ; do
+            local item=${menuItems[$index]}
+            local startChar=${item:0:1}
+            if [[ "$key" = "$startChar" ]]; then
+                # Jumping possibly more than 1 (next/prev) item
+                menu_ClearItem $choice
+                return $index
+            fi
+        done
+    fi
+    if [[ "$key" = "" ]]; then
+        # Notify that Enter key was pressed
+        return 255
+    fi
+    return $choice
+}
+menuLoop() {
+    local choice=0; local running=1;
+    menu_Display
+    while [[ $running -eq 1 ]]; do
+        local caseMatch=`shopt -p nocasematch`
+        shopt -s nocasematch
+        menu_HandleInput $choice
+        local newChoice=$?
+        $caseMatch
+        if [[ $newChoice -eq 255 ]]; then
+            drawClear
+            action=${menuActions[$choice]}
+            $action
+            running=$?
+            [[ $running -eq 1 ]] && bash_menu_pause; menu_Display
+        elif [[ $newChoice -lt $menuItemCount ]]; then
+            choice=$newChoice
+        fi
+    done
+    drawClear
+}
+
+menu_show() {
+menuInit
+menuLoop
+bash_menu_pause
+}
