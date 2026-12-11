@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+
+set -e
+. /root/.bash_func
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DIR_NAME="${PWD##*/}";
+SRC_DIR="${SCRIPT_DIR}/src"
+OUT_FILE="${SCRIPT_DIR}/${DIR_NAME}.sh"
+
+
+# Web-интерфейс:
+docker run -d --name dpi-detector-web -p 7681:7681 --restart unless-stopped ghcr.io/runnin4ik/dpi-detector:web
+echo "Откройте в браузере: http://<IP_сервера>:7681 или http://localhost:7681"
+exit 0
+
+curl -fsSLO https://github.com/Runnin4ik/dpi-detector/releases/download/v4.2.4/dpi_detector_v4.2.4_linux_x86_64 && chmod +x dpi_detector_v4.2.4_linux_x86_64 && ./dpi_detector_v4.2.4_linux_x86_64
+exit 0
+
+# скачайте и распакуйте архив руками, или:
+git clone https://github.com/Runnin4ik/dpi-detector.git
+cd dpi-detector
+python -m pip install -r requirements.txt
+
+# Запуск:
+python dpi_detector.py
+# или с параметрами
+python dpi_detector.py -t 2 -d discord.com -p socks5://127.0.0.1:1080
