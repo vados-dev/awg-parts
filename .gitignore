@@ -54,3 +54,7 @@ output/
 
 # Сборка из src/ (./build.sh)
 dist/
+
+#
+utils/warp/
+utils/awg_warp/
