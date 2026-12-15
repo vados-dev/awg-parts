@@ -56,5 +56,6 @@ output/
 dist/
 
 #
+utils/*.conf
 utils/warp/
 utils/awg_warp/
