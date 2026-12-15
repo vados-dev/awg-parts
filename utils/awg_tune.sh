@@ -69,8 +69,7 @@ RC=0        # реальный код последней команды из ove
 #   rp_filter: ядро берёт MAX(all, per-iface) — all=0 в файле НЕ переопределяет
 #   rp_filter=1 на живом интерфейсе, поэтому живой правится отдельным
 #   sysctl -w (шаг rpfilter_runtime), а в файл пишутся all/default для ребута.
-#   net.ipv4.conf.<iface>.* в sysctl.d НЕ пишем: при загрузке интерфейса ещё
-#   нет, строка будет отброшена.
+#   net.ipv4.conf.<iface>.* в sysctl.d НЕ пишем: при загрузке интерфейса ещё нет, строка будет отброшена.
 #   Мой туннель: site-to-site, сети объединяются, в интернет НЕ используется.
 #   Поэтому masquerade и 0.0.0.0/0 здесь не нужны, а ip_forward — обязателен.
 
@@ -92,8 +91,7 @@ MTU_PROBING=1                        # TCP через туннель с крив
 SWAPPINESS=10
 RP_FILTER=0                          # 0 = без strict reverse-path (асимметрия ломает WG)
 #-> Порядок каталогов: ранний → поздний (поздний перекрывает ранний).
-#   /etc/sysctl.conf читается последним при sysctl --system, поэтому он
-#   сильнее ВСЕХ drop-in'ов, включая наш 99-awg-tune.conf.
+#   /etc/sysctl.conf читается последним при sysctl --system, поэтому он сильнее ВСЕХ drop-in'ов, включая наш 99-awg-tune.conf.
 SYSCTL_DIRS=( /usr/lib/sysctl.d /usr/local/lib/sysctl.d /run/sysctl.d /etc/sysctl.d )
 SYSCTL_CONF_FILE="/etc/sysctl.conf"
 
@@ -113,11 +111,10 @@ log()  { cecho sB " 📋 INFO: [$me_name] - $*."; }
 warn() { cprintf sY " ⚡ WARN:" >&2; cprintf sW " [$me_name] - $*." >&2; printf '\n' >&2; }
 err()  { cprintf R  " ⚫ ERROR:" >&2; cprintf sW " [$me_name] - $*!" >&2; printf '\n' >&2; }
 die()  { cprintf sR " ❌ CRITICAL: [$me_name] - $*!" >&2; printf '\n' >&2; exit 1; }
-prompt_yn() { local d="${2,,}"; [ "$d" = "y" ] && cprintf sW "$1 [Y/n]: " || cprintf sW "$1 [y/N]: "; }
+prompt_yn() { local s="[y/N/q]"; [ "${2,,}" = "y" ] && s="[Y/n/q]"; cprintf sW "$1 $s: "; }
 
 #-> Агенту: tg_notify — одиночный sendMessage в чат ADMIN_ID из awg-bot.conf.
-#   Молчит при отсутствии конфига/переменных? НЕТ: die — промолчать нельзя,
-#   нечитаемая конфа проявится на первом же уведомлении молчанием.
+#   Молчит при отсутствии конфига/переменных? НЕТ: die — промолчать нельзя, нечитаемая конфа проявится на первом же уведомлении молчанием.
 tg_notify()   { [ -n "${BOT_TOKEN:-}" ] && [ -n "${ADMIN_ID:-}" ] || die "tg_notify: не заданы BOT_TOKEN/ADMIN_ID"; curl -s "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" -d chat_id="${ADMIN_ID}" -d text="$*" >/dev/null; }
 tg_ask()      { [ -n "${BOT_TOKEN:-}" ] && [ -n "${ADMIN_ID:-}" ] || die "tg_ask: не заданы BOT_TOKEN/ADMIN_ID"; curl -s "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" -d chat_id="${ADMIN_ID}" -d text="${1:-Требуется подтверждение}" >/dev/null; die "tg_ask: ожидание ответа через getUpdates — не реализовано (заглушка)"; }
 
@@ -126,15 +123,12 @@ overlay_cmd() { local fork="$1"; shift; [ "$1" = "--" ] && shift; local out rc v
 input_cmd()   { [ "$dbg" -eq 1 ] && cmd "${@:3}"; overlay_cmd "$@"; }
 run_cmd()     { [ "$dbg" -eq 1 ] && cmd "$@"; "$@"; }
 
-#-> Агенту: confirm — контракт: 0 = да, 1 = нет. НЕ exit ни при каком отказе.
-#   AUTO=1 проходит насквозь; пустой Enter = дефолт; нет tty = die (здесь
-#   законно: без -y и без терминала продолжать нечем). Вызывающий решает:
-#   шаг — || warn "пропущен"; критичная точка — || { ...; exit 0; }.
-confirm() { local a; [ "${AUTO:-0}" = "1" ] && { log "Автоподтверждение: -y"; return 0; }; [ -t 0 ] || [ -t 1 ] || die "Нет интерактивного терминала — используйте -y"; read -r -p "$(prompt_yn "${1:-Уверены?}" "${2:-n}")" a < /dev/tty || die "Поток ввода закрыт — используйте -y"; a="${a:-${2:-n}}"; case "${a,,}" in y|yes) return 0;; *) warn "Отказ: пропускаем"; return 1;; esac; }
+#-> Агенту: confirm — контракт: 0 = да, 1 = нет, "q"/"quit" = чистый выход из скрипта (exit 0; trap подберёт SYSCTL_TMP).
+#   НЕ exit ни при каком отказе. AUTO=1 проходит насквозь. Пустой Enter = дефолт; нет tty = die.
+confirm() { [ "${AUTO:-0}" = "1" ] && { log "AUTO"; return 0; }; [ -t 0 ] || die "Нет tty — используй -y"; while read -r -p "$(prompt_yn "$1" "${2:-n}")" a < /dev/tty; do case "${a,,}" in q|quit) warn "Выход"; cprintf sW " 🔚 Очередь не применена.\n" >&2; exit 0 ;; y|yes) return 0 ;; n|no) warn "Пропущено"; return 1 ;; "") [ "${2:-n}" = "y" ] && return 0 || { warn "Пропущено"; return 1; } ;; *) continue ;; esac; done; }
 
-#-> sysctl_defs <ключ> — все определения ключа во всех известных конфигах
-#   в порядке приоритета: "файл = значение". Последняя строка — вероятный
-#   победитель (поздние записи применяются поверх ранних).
+#-> sysctl_defs <ключ> — все определения ключа во всех известных конфигах в порядке приоритета: "файл = значение".
+#   Последняя строка — вероятный победитель (поздние записи применяются поверх ранних).
 sysctl_defs() {
     local key="$1" pat d f line
     pat="${key//./\\.}"
