@@ -91,6 +91,11 @@ NETDEV_BACKLOG=4096                  # дефолт 1000
 MTU_PROBING=1                        # TCP через туннель с кривым MTU
 SWAPPINESS=10
 RP_FILTER=0                          # 0 = без strict reverse-path (асимметрия ломает WG)
+#-> Порядок каталогов: ранний → поздний (поздний перекрывает ранний).
+#   /etc/sysctl.conf читается последним при sysctl --system, поэтому он
+#   сильнее ВСЕХ drop-in'ов, включая наш 99-awg-tune.conf.
+SYSCTL_DIRS=( /usr/lib/sysctl.d /usr/local/lib/sysctl.d /run/sysctl.d /etc/sysctl.d )
+SYSCTL_CONF_FILE="/etc/sysctl.conf"
 
 #-> Telegram bot vars:
 TG_NOTIFY=1
@@ -127,6 +132,121 @@ run_cmd()     { [ "$dbg" -eq 1 ] && cmd "$@"; "$@"; }
 #   шаг — || warn "пропущен"; критичная точка — || { ...; exit 0; }.
 confirm() { local a; [ "${AUTO:-0}" = "1" ] && { log "Автоподтверждение: -y"; return 0; }; [ -t 0 ] || [ -t 1 ] || die "Нет интерактивного терминала — используйте -y"; read -r -p "$(prompt_yn "${1:-Уверены?}" "${2:-n}")" a < /dev/tty || die "Поток ввода закрыт — используйте -y"; a="${a:-${2:-n}}"; case "${a,,}" in y|yes) return 0;; *) warn "Отказ: пропускаем"; return 1;; esac; }
 
+#-> sysctl_defs <ключ> — все определения ключа во всех известных конфигах
+#   в порядке приоритета: "файл = значение". Последняя строка — вероятный
+#   победитель (поздние записи применяются поверх ранних).
+sysctl_defs() {
+    local key="$1" pat d f line
+    pat="${key//./\\.}"
+    for d in "${SYSCTL_DIRS[@]}"; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*.conf; do
+            [ -e "$f" ] || continue
+            # 99-sysctl.conf — симлинк на sysctl.conf: не дублируем
+            [ "$(readlink -f "$f" 2>/dev/null)" = "$SYSCTL_CONF_FILE" ] && continue
+            while IFS= read -r line; do
+                printf '%s = %s\n' "$f" "${line#*=}"
+            done < <(grep -hE "^[[:space:]]*${pat}[[:space:]]*=" "$f" 2>/dev/null)
+        done
+    done
+    if [ -f "$SYSCTL_CONF_FILE" ]; then
+        while IFS= read -r line; do
+            printf '%s = %s\n' "$SYSCTL_CONF_FILE" "${line#*=}"
+        done < <(grep -hE "^[[:space:]]*${pat}[[:space:]]*=" "$SYSCTL_CONF_FILE" 2>/dev/null)
+    fi
+}
+
+#-> beats_ours <файл> — 0, если файл перекроет наш SYSCTL_FILE при загрузке.
+beats_ours() {
+    local f="$1"
+    [ "$f" = "$SYSCTL_CONF_FILE" ] && return 0
+    [ "$(dirname "$f")" = "$(dirname "$SYSCTL_FILE")" ] \
+        && [[ "$(basename "$f")" > "$(basename "$SYSCTL_FILE")" ]] && return 0
+    return 1
+}
+
+#-> comment_key_in <ключ> <файл> — закомментировать строки ключа в файле.
+comment_key_in() {
+    local key="$1" file="$2" pat="${1//./\\.}"
+    cp -a "$file" "${file}.awg-tune.bak" || return 1
+    sed -i -E "s|^[[:space:]]*${pat}[[:space:]]*=.*|# & — закомментировано awg-tune $(date +%F)|" "$file"
+}
+
+#-> plan_key <ключ> <цель> — анализ: где задан, что в ядре, есть ли конфликт.
+#   0 = ставить в очередь, 1 = пропускать. Единственный вопрос задаёт
+#   в случае "конфиг верхнего приоритета перекроет нашу запись".
+plan_key() {
+    local key="$1" target="$2" kern defs winner wfile wval n d
+    kern="$(sysctl -n "$key" 2>/dev/null)"
+    defs="$(sysctl_defs "$key")"
+
+    if [ -z "$kern" ] && [ -z "$defs" ]; then
+        answer_box "  $key: недоступен в ядре — пропускаем"
+        return 1
+    fi
+
+    if [ -n "$defs" ]; then
+        winner="$(printf '%s\n' "$defs" | tail -n 1)"
+        wfile="${winner%% = *}"
+        wval="${winner#* = }"
+        wval="${wval%%#*}"; wval="${wval%%;*}"
+        wval="$(printf '%s' "$wval" | tr -d '[:space:]')"
+    fi
+
+    if [ -z "$defs" ]; then
+        if [ "$kern" = "$target" ]; then
+            answer_box "  $key: в ядре уже $target, но нигде не закреплено — закрепим в $(basename "$SYSCTL_FILE")"
+        else
+            answer_box "  $key: в ядре $kern (дефолт), в конфигах нет — добавляем $target"
+        fi
+        return 0
+    fi
+
+    n="$(printf '%s\n' "$defs" | wc -l)"
+    if [ "$wval" = "$target" ] && [ "$kern" = "$target" ]; then
+        answer_box "  $key: уже $target, закреплено в $wfile — пропускаем"
+        return 1
+    fi
+    if [ "$wval" = "$target" ]; then
+        answer_box "  $key: в конфигах уже $target ($wfile), но в ядре сейчас $kern — добавим в очередь, apply вернёт"
+        return 0
+    fi
+
+    answer_box "  $key: в ядре $kern, цель $target"
+    if [ "$n" -gt 1 ]; then
+        warn "$key: перекрытие — ключ задан в $n файлах; при загрузке побеждает последний по порядку"
+        while IFS= read -r d; do answer_box "      $d"; done <<< "$defs"
+    else
+        answer_box "      закреплено: $wfile = $wval"
+    fi
+    if beats_ours "$wfile"; then
+        warn "$key: $wfile применится ПОСЛЕ $(basename "$SYSCTL_FILE") и перекроет нашу запись при загрузке"
+        if confirm "      Закомментировать строку в $wfile (бэкап: ${wfile}.awg-tune.bak)?" "y"; then
+            comment_key_in "$key" "$wfile" && ok "Закомментировано: $wfile ($key)"
+        else
+            warn "Оставлено: после ребута $key может снова откатиться на $wval"
+        fi
+    fi
+    answer_box "      добавляем в очередь: $key = $target"
+    return 0
+}
+
+#-> Очередь шага: plan_key на каждую пару, единое подтверждение, запись в TMP.
+queue_group() {
+    local title="$1"; shift
+    local -a queue=() p
+    for p in "$@"; do
+        plan_key "${p%%=*}" "${p#*=}" && queue+=("$p")
+    done
+    if [ "${#queue[@]}" -eq 0 ]; then
+        log "$title: менять нечего — всё совпадает или недоступно"
+        return 0
+    fi
+    confirm "Добавить ${#queue[@]} ключ(ей) в очередь?" "y" || { warn "$title: шаг пропущен"; return 0; }
+    for p in "${queue[@]}"; do printf '%s = %s\n' "${p%%=*}" "${p#*=}" >> "$SYSCTL_TMP"; done
+    ok "В очереди: $title (${#queue[@]})"
+}
+
 SYSCTL_TMP="$(mktemp -t awg-tune-XXXXXX)"
 trap 'rm -f "${SYSCTL_TMP:-}"' EXIT
 
@@ -139,11 +259,36 @@ step_pre() {
     ok "Предпроверка завершена"
 }
 
-step_forwarding()  { hdr "Форвардинг";   confirm "Включить ip_forward=${IP_FORWARD}, ipv6 forwarding=${IP6_FORWARD}?" "y" && { printf 'net.ipv4.ip_forward = %s\nnet.ipv6.conf.all.forwarding = %s\n' "$IP_FORWARD" "$IP6_FORWARD" >> "$SYSCTL_TMP"; ok "В очереди: форвардинг"; } || warn "Шаг пропущен"; }
-step_conntrack()   { hdr "Conntrack";    confirm "nf_conntrack_max=${CT_MAX}, udp_timeout=${CT_UDP_TIMEOUT}, stream=${CT_UDP_TIMEOUT_STREAM}, tcp_est=${CT_TCP_EST}?" "y" && { printf 'net.netfilter.nf_conntrack_max = %s\nnet.netfilter.nf_conntrack_udp_timeout = %s\nnet.netfilter.nf_conntrack_udp_timeout_stream = %s\nnet.netfilter.nf_conntrack_tcp_timeout_established = %s\n' "$CT_MAX" "$CT_UDP_TIMEOUT" "$CT_UDP_TIMEOUT_STREAM" "$CT_TCP_EST" >> "$SYSCTL_TMP"; ok "В очереди: conntrack"; } || warn "Шаг пропущен"; }
-step_buffers()     { hdr "Буферы";       confirm "rmem/wmem_max=${RMEM_MAX}/${WMEM_MAX}, netdev_max_backlog=${NETDEV_BACKLOG}?" "y" && { printf 'net.core.rmem_max = %s\nnet.core.wmem_max = %s\nnet.core.netdev_max_backlog = %s\n' "$RMEM_MAX" "$WMEM_MAX" "$NETDEV_BACKLOG" >> "$SYSCTL_TMP"; ok "В очереди: буферы"; } || warn "Шаг пропущен"; }
-step_misc()        { hdr "MTU probing, swappiness, rp_filter"; confirm "tcp_mtu_probing=${MTU_PROBING}, swappiness=${SWAPPINESS}, rp_filter(all/default)=${RP_FILTER}?" "y" && { printf 'net.ipv4.tcp_mtu_probing = %s\nvm.swappiness = %s\nnet.ipv4.conf.all.rp_filter = %s\nnet.ipv4.conf.default.rp_filter = %s\n' "$MTU_PROBING" "$SWAPPINESS" "$RP_FILTER" "$RP_FILTER" >> "$SYSCTL_TMP"; ok "В очереди: misc"; } || warn "Шаг пропущен"; }
-step_rpfilter_runtime() { hdr "rp_filter на живом интерфейсе"; confirm "sysctl -w net.ipv4.conf.${AWG_IF}.rp_filter=${RP_FILTER}?" "y" && run_cmd sysctl -w "net.ipv4.conf.${AWG_IF}.rp_filter=${RP_FILTER}" || warn "Шаг пропущен"; }
+step_forwarding() { hdr "Форвардинг";       queue_group "Форвардинг" \
+    "net.ipv4.ip_forward=$IP_FORWARD" \
+    "net.ipv6.conf.all.forwarding=$IP6_FORWARD"; }
+
+step_conntrack()  { hdr "Conntrack";        queue_group "Conntrack" \
+    "net.netfilter.nf_conntrack_max=$CT_MAX" \
+    "net.netfilter.nf_conntrack_udp_timeout=$CT_UDP_TIMEOUT" \
+    "net.netfilter.nf_conntrack_udp_timeout_stream=$CT_UDP_TIMEOUT_STREAM" \
+    "net.netfilter.nf_conntrack_tcp_timeout_established=$CT_TCP_EST"; }
+
+step_buffers()    { hdr "Буферы";           queue_group "Буферы" \
+    "net.core.rmem_max=$RMEM_MAX" \
+    "net.core.wmem_max=$WMEM_MAX" \
+    "net.core.netdev_max_backlog=$NETDEV_BACKLOG"; }
+
+step_misc()       { hdr "MTU probing, swappiness, rp_filter"; queue_group "Misc" \
+    "net.ipv4.tcp_mtu_probing=$MTU_PROBING" \
+    "vm.swappiness=$SWAPPINESS" \
+    "net.ipv4.conf.all.rp_filter=$RP_FILTER" \
+    "net.ipv4.conf.default.rp_filter=$RP_FILTER"; }
+
+step_rpfilter_runtime() {
+    hdr "rp_filter на живом интерфейсе ($AWG_IF)"
+    local cur; cur="$(sysctl -n "net.ipv4.conf.${AWG_IF}.rp_filter" 2>/dev/null)"
+    if [ -z "$cur" ]; then warn "Интерфейс ${AWG_IF} не существует — шаг пропущен"; return 0; fi
+    if [ "$cur" = "$RP_FILTER" ]; then log "rp_filter на ${AWG_IF} уже ${RP_FILTER}"; return 0; fi
+    answer_box "  rp_filter на ${AWG_IF}: сейчас $cur, цель $RP_FILTER"
+    confirm "sysctl -w net.ipv4.conf.${AWG_IF}.rp_filter=${RP_FILTER}?" "y" \
+        && run_cmd sysctl -w "net.ipv4.conf.${AWG_IF}.rp_filter=${RP_FILTER}" || warn "Шаг пропущен"
+}
 
 step_apply() {
     hdr "Применение"
