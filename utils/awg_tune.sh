@@ -74,7 +74,7 @@ RC=0        # реальный код последней команды из ove
 #   Мой туннель: site-to-site, сети объединяются, в интернет НЕ используется.
 #   Поэтому masquerade и 0.0.0.0/0 здесь не нужны, а ip_forward — обязателен.
 
-AWG_IF="awg0"                        # имя интерфейса AWG (правьте под машину)
+AWG_IF="awg31"                        # имя интерфейса AWG (правьте под машину)
 AWG_SERVICE="awg-quick@${AWG_IF}"
 SYSCTL_FILE="/etc/sysctl.d/99-awg-tune.conf"
 
