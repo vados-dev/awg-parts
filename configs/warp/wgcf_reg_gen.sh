@@ -87,4 +87,4 @@ run_cmd()     { [ "$dbg" -eq 1 ] && cmd "$@"; "$@"; }
 confirm() { local a; [ "${AUTO:-0}" = "1" ] && { log "Автоподтверждение: -y"; return 0; }; [ -t 0 ] || [ -t 1 ] || die "Нет интерактивного терминала — используйте -y"; read -r -p "$(prompt_yn "${1:-Уверены?}" "${2:-n}")" a < /dev/tty || die "Поток ввода закрыт — используйте -y"; a="${a:-${2:-n}}"; case "${a,,}" in y|yes) return 0;; *) warn "Отказ: пропускаем"; return 1;; esac; }
 
 
-./wgcf register --accept-tos && ./wgcf generate
+wgcf register --accept-tos && wgcf generate
