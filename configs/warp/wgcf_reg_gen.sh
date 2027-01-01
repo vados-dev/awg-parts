@@ -52,8 +52,8 @@ log_init() {
 }
 
 #-> Telegram bot vars:
-TG_NOTIFY=1
-TG_CONFIG="/etc/awg-bot.conf"
+TG_NOTIFY=0
+#TG_CONFIG="/etc/awg-bot.conf"
 
 [ "$TG_NOTIFY" = 1 ] && source "$TG_CONFIG"
 
@@ -86,5 +86,9 @@ run_cmd()     { [ "$dbg" -eq 1 ] && cmd "$@"; "$@"; }
 #   шаг — || warn "пропущен"; критичная точка — || { ...; exit 0; }.
 confirm() { local a; [ "${AUTO:-0}" = "1" ] && { log "Автоподтверждение: -y"; return 0; }; [ -t 0 ] || [ -t 1 ] || die "Нет интерактивного терминала — используйте -y"; read -r -p "$(prompt_yn "${1:-Уверены?}" "${2:-n}")" a < /dev/tty || die "Поток ввода закрыт — используйте -y"; a="${a:-${2:-n}}"; case "${a,,}" in y|yes) return 0;; *) warn "Отказ: пропускаем"; return 1;; esac; }
 
+ARCH=amd64; [ "$(uname -m)" = "aarch64" ] && ARCH=arm64
+curl -fsSL -o wgcf "https://github.com/ViRb3/wgcf/releases/download/v2.2.32/wgcf_2.2.32_linux_${ARCH}"
+chmod +x wgcf
 
-wgcf register --accept-tos && wgcf generate
+./wgcf register --accept-tos && ./wgcf generate
+rm -f ./wgcf
